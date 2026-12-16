@@ -1,0 +1,88 @@
+name: Build and Release OSCam IPv6
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release-Tag (z. B. v1.20.0-ipv6)"
+        required: true
+        type: string
+      oscam_version:
+        description: "Optionaler OSCam-Tag (leer = neuester Streamboard-Tag)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          IMAGE_NAME="ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}"
+          IMAGE_LOWER=$(echo "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch image
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          IMAGE="${{ steps.meta.outputs.image }}"
+          BUILD_DATE="${{ steps.meta.outputs.build_date }}"
+          OSCAM_ARG=""
+          if [ -n "${{ inputs.oscam_version }}" ]; then
+            OSCAM_ARG="--build-arg OSCAM_VERSION=${{ inputs.oscam_version }}"
+          fi
+
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --file Dockerfile \
+            --build-arg BUILD_DATE="${BUILD_DATE}" \
+            --build-arg VERSION="${TAG}" \
+            ${OSCAM_ARG} \
+            --tag "${IMAGE}:${TAG}" \
+            --tag "${IMAGE}:latest-ipv6" \
+            --push \
+            .
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "OSCam IPv6 ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          body: |
+            OSCam build with **IPv6 (`IPV6SUPPORT`)** enabled.
+
+            - **GHCR Image:** `${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}`
+            - **Architectures:** `linux/amd64`, `linux/arm64`
