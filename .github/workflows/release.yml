@@ -7,11 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release-Tag (z. B. v1.20.0-ipv6)"
-        required: true
+        description: "Release-Tag (z. B. v1.20.0-ipv6; leer = Git-Ref)"
+        required: false
         type: string
+        default: ""
       oscam_version:
-        description: "Optionaler OSCam-Tag (leer = neuester Streamboard-Tag)"
+        description: "Optionaler OSCam-Tag/Branch (leer = Fallback im Dockerfile)"
         required: false
         type: string
         default: ""
@@ -29,17 +30,23 @@ jobs:
 
       - name: Resolve release tag
         id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          if [ -n "${{ inputs.tag }}" ]; then
-            TAG="${{ inputs.tag }}"
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
           else
-            TAG="${GITHUB_REF_NAME}"
+            TAG="$REF_NAME"
           fi
-          IMAGE_NAME="ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}"
-          IMAGE_LOWER=$(echo "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "image=${IMAGE_LOWER}" >> "$GITHUB_OUTPUT"
-          echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+          IMAGE_LOWER=$(printf '%s' "ghcr.io/${REPO_OWNER}/${REPO_NAME}" | tr '[:upper:]' '[:lower:]')
+          {
+            echo "tag=${TAG}"
+            echo "image=${IMAGE_LOWER}"
+            echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -55,25 +62,25 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push multi-arch image
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          BUILD_DATE: ${{ steps.meta.outputs.build_date }}
+          OSCAM_VERSION: ${{ inputs.oscam_version }}
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          IMAGE="${{ steps.meta.outputs.image }}"
-          BUILD_DATE="${{ steps.meta.outputs.build_date }}"
-          OSCAM_ARG=""
-          if [ -n "${{ inputs.oscam_version }}" ]; then
-            OSCAM_ARG="--build-arg OSCAM_VERSION=${{ inputs.oscam_version }}"
+          BUILD_ARGS=(
+            --platform "linux/amd64,linux/arm64"
+            --file "Dockerfile"
+            --build-arg "BUILD_DATE=${BUILD_DATE}"
+            --build-arg "VERSION=${TAG}"
+            --tag "${IMAGE}:${TAG}"
+            --tag "${IMAGE}:latest-ipv6"
+            --push
+          )
+          if [ -n "$OSCAM_VERSION" ]; then
+            BUILD_ARGS+=(--build-arg "OSCAM_VERSION=${OSCAM_VERSION}")
           fi
-
-          docker buildx build \
-            --platform linux/amd64,linux/arm64 \
-            --file Dockerfile \
-            --build-arg BUILD_DATE="${BUILD_DATE}" \
-            --build-arg VERSION="${TAG}" \
-            ${OSCAM_ARG} \
-            --tag "${IMAGE}:${TAG}" \
-            --tag "${IMAGE}:latest-ipv6" \
-            --push \
-            .
+          docker buildx build "${BUILD_ARGS[@]}" .
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
