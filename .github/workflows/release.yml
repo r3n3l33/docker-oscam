@@ -12,7 +12,7 @@ on:
         type: string
         default: ""
       oscam_version:
-        description: "Optionaler OSCam-Tag/Branch (leer = Fallback im Dockerfile)"
+        description: "Optionaler OSCam-Tag/Branch (leer = Default-Branch im Dockerfile)"
         required: false
         type: string
         default: ""
@@ -41,6 +41,12 @@ jobs:
           else
             TAG="$REF_NAME"
           fi
+
+          if [ -z "$TAG" ]; then
+            echo "Kein Tag gefunden (weder inputs.tag noch github.ref_name)." >&2
+            exit 1
+          fi
+
           IMAGE_LOWER=$(printf '%s' "ghcr.io/${REPO_OWNER}/${REPO_NAME}" | tr '[:upper:]' '[:lower:]')
           {
             echo "tag=${TAG}"
@@ -77,9 +83,11 @@ jobs:
             --tag "${IMAGE}:latest-ipv6"
             --push
           )
+
           if [ -n "$OSCAM_VERSION" ]; then
             BUILD_ARGS+=(--build-arg "OSCAM_VERSION=${OSCAM_VERSION}")
           fi
+
           docker buildx build "${BUILD_ARGS[@]}" .
 
       - name: Create GitHub Release
